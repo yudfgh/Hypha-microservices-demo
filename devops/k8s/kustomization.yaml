@@ -41,7 +41,7 @@ images:
   newTag: latest
 - name: frontend
   newName: 651706773556.dkr.ecr.ap-south-1.amazonaws.com/boutique/frontend
-  newTag: latest
+  newTag: 22-d0a2d02
 - name: loadgenerator
   newName: 651706773556.dkr.ecr.ap-south-1.amazonaws.com/boutique/loadgenerator
   newTag: latest
