@@ -1,0 +1,6 @@
+# Upstream creates a LoadBalancer Service for the frontend. We expose it through the ALB Ingress instead.
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend-external
+$patch: delete

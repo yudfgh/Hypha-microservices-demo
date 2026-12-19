@@ -1,0 +1,10 @@
+# Labels the existing productcatalogservice pods as version v1, so Istio and Kiali can tell v1 and v2 apart (canary demo).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: productcatalogservice
+spec:
+  template:
+    metadata:
+      labels:
+        version: v1

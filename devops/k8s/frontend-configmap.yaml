@@ -1,0 +1,8 @@
+# Frontend settings. Change a value, commit, and restart the frontend to see it (env vars are read at start).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: frontend-config
+data:
+  ENV_PLATFORM: "aws"
+  FRONTEND_MESSAGE: "Deployed on Amazon EKS by Jenkins and Argo CD"

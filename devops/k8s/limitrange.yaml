@@ -1,0 +1,14 @@
+# Defaults for any container that declares no resources (needed because the ResourceQuota caps requests).
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: boutique-defaults
+spec:
+  limits:
+  - type: Container
+    defaultRequest:
+      cpu: 100m
+      memory: 128Mi
+    default:
+      cpu: 500m
+      memory: 512Mi

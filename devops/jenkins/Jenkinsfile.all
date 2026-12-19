@@ -1,0 +1,28 @@
+// Builds all 11 microservices by triggering the 'boutique-ci' job for each one, 3 at a time.
+// Use DEPLOY_MODE=none for the very first run (images must exist in ECR before the first deploy).
+pipeline {
+  agent any
+  parameters {
+    choice(name: 'DEPLOY_MODE', choices: ['none', 'kubectl'], description: 'argocd is not offered here because parallel Git pushes would conflict')
+    booleanParam(name: 'RUN_OWASP', defaultValue: false, description: 'OWASP for all services is slow; enable only if needed')
+  }
+  stages {
+    stage('Build all services') {
+      steps {
+        script {
+          def batches = [['frontend', 'cartservice', 'checkoutservice'], ['productcatalogservice', 'shippingservice', 'adservice'], ['currencyservice', 'paymentservice', 'emailservice'], ['recommendationservice', 'loadgenerator']]
+          for (batch in batches) {
+            def branches = [:]
+            for (svc in batch) {
+              def s = svc
+              branches[s] = {
+                build job: 'boutique-ci', parameters: [string(name: 'SERVICE', value: s), string(name: 'DEPLOY_MODE', value: params.DEPLOY_MODE), booleanParam(name: 'RUN_OWASP', value: params.RUN_OWASP), booleanParam(name: 'FAIL_ON_CRITICAL', value: false)]
+              }
+            }
+            parallel branches
+          }
+        }
+      }
+    }
+  }
+}

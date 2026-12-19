@@ -1,0 +1,20 @@
+# Keep at least 1 pod of each running during node drains and upgrades. Their HPAs keep 2 or more replicas.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: frontend
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: frontend
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: currencyservice
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: currencyservice

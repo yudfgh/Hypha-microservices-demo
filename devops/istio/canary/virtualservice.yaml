@@ -1,0 +1,19 @@
+# Starts with 100% of calls on v1. Shift weights with the kubectl patch commands in the guide.
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: productcatalogservice
+  namespace: boutique
+spec:
+  hosts:
+  - productcatalogservice
+  http:
+  - route:
+    - destination:
+        host: productcatalogservice
+        subset: v1
+      weight: 100
+    - destination:
+        host: productcatalogservice
+        subset: v2
+      weight: 0

@@ -1,0 +1,17 @@
+# JSON patch: cartservice gets the Redis password from Secret redis-auth.
+# The test op stops the build if upstream ever moves REDIS_ADDR, instead of patching the wrong entry.
+# REDIS_PASSWORD goes first so Kubernetes can expand $(REDIS_PASSWORD) inside REDIS_ADDR.
+- op: test
+  path: /spec/template/spec/containers/0/env/0/name
+  value: REDIS_ADDR
+- op: add
+  path: /spec/template/spec/containers/0/env/0
+  value:
+    name: REDIS_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: redis-auth
+        key: password
+- op: replace
+  path: /spec/template/spec/containers/0/env/1/value
+  value: "redis-cart:6379,password=$(REDIS_PASSWORD)"

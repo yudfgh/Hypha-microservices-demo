@@ -1,0 +1,11 @@
+# Persistent disk for Redis, so shopping carts survive a redis-cart pod restart.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: redis-cart-data
+spec:
+  storageClassName: boutique-gp3
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi

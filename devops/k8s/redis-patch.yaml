@@ -1,0 +1,25 @@
+# redis-cart: PVC instead of emptyDir, append-only persistence, password from Secret redis-auth.
+# Recreate strategy because an EBS volume can attach to only one pod at a time.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis-cart
+spec:
+  strategy:
+    type: Recreate
+  template:
+    spec:
+      containers:
+      - name: redis
+        args: ["--appendonly", "yes", "--requirepass", "$(REDIS_PASSWORD)"]
+        env:
+        - name: REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: redis-auth
+              key: password
+      volumes:
+      - name: redis-data
+        emptyDir: null
+        persistentVolumeClaim:
+          claimName: redis-cart-data

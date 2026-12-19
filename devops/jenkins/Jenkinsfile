@@ -1,0 +1,192 @@
+// Online Boutique - CI/CD pipeline for ONE microservice (choose it with the SERVICE parameter).
+// Stages: Checkout > Unit Tests > SonarQube > Quality Gate > OWASP Dependency-Check > Trivy FS
+//         > Docker Build > Trivy Image > Push to ECR > ECR Scan > Deploy (kubectl or Argo CD GitOps)
+
+// ---- Edit these once for your environment ----
+AWS_ACCOUNT_ID = '651706773556'
+AWS_REGION     = 'ap-south-1'
+CLUSTER_NAME   = 'my-eks-cluster3'
+GIT_REPO       = 'github.com/yudfgh/Hypha-microservices-demo.git'   // example: github.com/<user>/microservices-demo.git
+GIT_BRANCH     = 'main'
+// ----------------------------------------------
+
+// Service catalogue: source folder, Docker build context, language, Kubernetes container name
+SERVICES = [
+  'frontend'             : [dir: 'src/frontend',              ctx: 'src/frontend',              lang: 'go',     container: 'server'],
+  'checkoutservice'      : [dir: 'src/checkoutservice',       ctx: 'src/checkoutservice',       lang: 'go',     container: 'server'],
+  'productcatalogservice': [dir: 'src/productcatalogservice', ctx: 'src/productcatalogservice', lang: 'go',     container: 'server'],
+  'shippingservice'      : [dir: 'src/shippingservice',       ctx: 'src/shippingservice',       lang: 'go',     container: 'server'],
+  'cartservice'          : [dir: 'src/cartservice',           ctx: 'src/cartservice/src',       lang: 'dotnet', container: 'server'],
+  'adservice'            : [dir: 'src/adservice',             ctx: 'src/adservice',             lang: 'java',   container: 'server'],
+  'currencyservice'      : [dir: 'src/currencyservice',       ctx: 'src/currencyservice',       lang: 'node',   container: 'server'],
+  'paymentservice'       : [dir: 'src/paymentservice',        ctx: 'src/paymentservice',        lang: 'node',   container: 'server'],
+  'emailservice'         : [dir: 'src/emailservice',          ctx: 'src/emailservice',          lang: 'python', container: 'server'],
+  'recommendationservice': [dir: 'src/recommendationservice', ctx: 'src/recommendationservice', lang: 'python', container: 'server'],
+  'loadgenerator'        : [dir: 'src/loadgenerator',         ctx: 'src/loadgenerator',         lang: 'python', container: 'main']
+]
+
+pipeline {
+  agent any
+
+  parameters {
+    choice(name: 'SERVICE', choices: ['frontend', 'cartservice', 'checkoutservice', 'productcatalogservice', 'shippingservice', 'adservice', 'currencyservice', 'paymentservice', 'emailservice', 'recommendationservice', 'loadgenerator'], description: 'Microservice to build')
+    choice(name: 'DEPLOY_MODE', choices: ['none', 'kubectl', 'argocd'], description: 'none = build and push only, kubectl = Jenkins deploys to EKS, argocd = Jenkins commits the new tag to Git and Argo CD deploys')
+    booleanParam(name: 'FAIL_ON_CRITICAL', defaultValue: false, description: 'Fail the build if Trivy finds fixable CRITICAL vulnerabilities in the image')
+    booleanParam(name: 'RUN_OWASP', defaultValue: true, description: 'Run OWASP Dependency-Check (slow on first run)')
+  }
+
+  options {
+    timestamps()
+    buildDiscarder(logRotator(numToKeepStr: '20'))
+    timeout(time: 60, unit: 'MINUTES')
+  }
+
+  environment {
+    REGISTRY = "${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+    AWS_DEFAULT_REGION = "${AWS_REGION}"
+  }
+
+  stages {
+
+    stage('Init') {
+      steps {
+        script {
+          env.SVC       = params.SERVICE
+          env.SVC_DIR   = SERVICES[params.SERVICE].dir
+          env.SVC_CTX   = SERVICES[params.SERVICE].ctx
+          env.SVC_LANG  = SERVICES[params.SERVICE].lang
+          env.CONTAINER = SERVICES[params.SERVICE].container
+          env.IMAGE     = "${env.REGISTRY}/boutique/${params.SERVICE}"
+          env.TAG       = "${env.BUILD_NUMBER}-${env.GIT_COMMIT.substring(0, 7)}"
+          currentBuild.displayName = "#${env.BUILD_NUMBER} ${params.SERVICE} ${params.DEPLOY_MODE}"
+          echo "Service=${env.SVC} Lang=${env.SVC_LANG} Image=${env.IMAGE}:${env.TAG}"
+        }
+      }
+    }
+
+    stage('Unit Tests') {
+      steps {
+        script {
+          if (env.SVC_LANG == 'go') {
+            sh 'docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -e GOCACHE=/tmp/.cache -e GOPATH=/tmp/go -v "$WORKSPACE/$SVC_DIR":/app -w /app golang:1.27 go test ./... -v -coverprofile=coverage.out'
+          } else if (env.SVC_LANG == 'dotnet') {
+            sh 'docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -e DOTNET_CLI_HOME=/tmp -e NUGET_PACKAGES=/tmp/nuget -v "$WORKSPACE/$SVC_DIR":/app -w /app/tests mcr.microsoft.com/dotnet/sdk:10.0 dotnet test --logger "trx;LogFileName=results.trx"'
+          } else if (env.SVC_LANG == 'java') {
+            // adservice has no unit tests upstream; we still compile it so SonarQube gets the Java class files
+            sh 'docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -e GRADLE_USER_HOME=/tmp/.gradle -v "$WORKSPACE/$SVC_DIR":/app -w /app eclipse-temurin:25-jdk sh ./gradlew installDist --no-daemon'
+          } else {
+            echo "No unit tests exist upstream for ${env.SVC} (${env.SVC_LANG}). Skipping, not faking a pass."
+          }
+        }
+      }
+    }
+
+    stage('SonarQube Analysis') {
+      steps {
+        withSonarQubeEnv('sonarqube') {
+          script {
+            if (env.SVC_LANG == 'dotnet') {
+              sh 'docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -e DOTNET_CLI_HOME=/tmp -e NUGET_PACKAGES=/tmp/nuget -e SONAR_HOST_URL -e SONAR_AUTH_TOKEN -v "$WORKSPACE/$SVC_DIR":/app -w /app mcr.microsoft.com/dotnet/sdk:10.0 sh -c "dotnet tool install --tool-path /tmp/tools dotnet-sonarscanner && /tmp/tools/dotnet-sonarscanner begin /k:boutique-$SVC /n:boutique-$SVC /d:sonar.host.url=$SONAR_HOST_URL /d:sonar.token=$SONAR_AUTH_TOKEN && dotnet build cartservice.sln && /tmp/tools/dotnet-sonarscanner end /d:sonar.token=$SONAR_AUTH_TOKEN"'
+            } else {
+              def extra = ""
+              if (env.SVC_LANG == 'go')   { extra = "-Dsonar.go.coverage.reportPaths=${env.SVC_DIR}/coverage.out -Dsonar.tests=${env.SVC_DIR} -Dsonar.test.inclusions=**/*_test.go -Dsonar.exclusions=**/*_test.go,**/genproto/**" }
+              if (env.SVC_LANG == 'java') { extra = "-Dsonar.java.binaries=${env.SVC_DIR}/build/classes -Dsonar.exclusions=**/build/**" }
+              if (env.SVC_LANG == 'python') { extra = "-Dsonar.exclusions=**/*_pb2*.py" }
+              if (env.SVC_LANG == 'node') { extra = "-Dsonar.exclusions=**/node_modules/**,**/proto/**" }
+              env.SONAR_EXTRA = extra
+              sh 'docker run --rm -u $(id -u):$(id -g) -e SONAR_HOST_URL -e SONAR_TOKEN="$SONAR_AUTH_TOKEN" -v "$WORKSPACE":/usr/src sonarsource/sonar-scanner-cli -Dsonar.projectKey=boutique-$SVC -Dsonar.projectName=boutique-$SVC -Dsonar.sources=$SVC_DIR $SONAR_EXTRA'
+            }
+          }
+        }
+      }
+    }
+
+    stage('Quality Gate') {
+      steps {
+        timeout(time: 10, unit: 'MINUTES') {
+          // abortPipeline:false keeps the demo moving; set true to block bad code
+          waitForQualityGate abortPipeline: false
+        }
+      }
+    }
+
+    stage('OWASP Dependency-Check') {
+      when { expression { params.RUN_OWASP } }
+      steps {
+        withCredentials([string(credentialsId: 'nvd-api-key', variable: 'NVD_API_KEY')]) {
+          dependencyCheck odcInstallation: 'DP-Check', additionalArguments: "--scan ${env.SVC_DIR} --project boutique-${env.SVC} --data /var/lib/jenkins/owasp-data --nvdApiKey ${NVD_API_KEY} --disableOssIndex --disableYarnAudit --disableAssembly --format XML --format HTML"
+        }
+        dependencyCheckPublisher pattern: '**/dependency-check-report.xml'
+      }
+    }
+
+    stage('Trivy FS Scan') {
+      steps {
+        sh 'trivy fs --cache-dir "$WORKSPACE/.trivycache" --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --exit-code 0 --format table -o trivy-fs-$SVC.txt "$SVC_DIR"'
+        sh 'cat trivy-fs-$SVC.txt'
+      }
+    }
+
+    stage('Docker Build') {
+      steps {
+        sh 'docker build -t "$IMAGE:$TAG" -t "$IMAGE:latest" "$SVC_CTX"'
+      }
+    }
+
+    stage('Trivy Image Scan') {
+      steps {
+        sh 'trivy image --cache-dir "$WORKSPACE/.trivycache" --severity HIGH,CRITICAL --exit-code 0 --format table -o trivy-image-$SVC.txt "$IMAGE:$TAG"'
+        sh 'cat trivy-image-$SVC.txt'
+        script {
+          if (params.FAIL_ON_CRITICAL) {
+            sh 'trivy image --cache-dir "$WORKSPACE/.trivycache" --severity CRITICAL --ignore-unfixed --exit-code 1 --quiet "$IMAGE:$TAG"'
+          }
+        }
+      }
+    }
+
+    stage('Push to ECR') {
+      steps {
+        sh 'aws ecr get-login-password --region "$AWS_DEFAULT_REGION" | docker login --username AWS --password-stdin "$REGISTRY"'
+        sh 'docker push "$IMAGE:$TAG" && docker push "$IMAGE:latest"'
+      }
+    }
+
+    stage('ECR Scan Findings') {
+      steps {
+        // ECR basic scan-on-push is a second opinion next to Trivy. Never fails the build.
+        sh 'aws ecr wait image-scan-complete --repository-name "boutique/$SVC" --image-id imageTag="$TAG" || true'
+        sh 'aws ecr describe-image-scan-findings --repository-name "boutique/$SVC" --image-id imageTag="$TAG" --query "imageScanFindings.findingSeverityCounts" --output table || true'
+      }
+    }
+
+    stage('Deploy with kubectl') {
+      when { expression { params.DEPLOY_MODE == 'kubectl' } }
+      steps {
+        sh "aws eks update-kubeconfig --name ${CLUSTER_NAME} --region ${AWS_REGION}"
+        sh 'kubectl -n boutique set image deployment/$SVC $CONTAINER="$IMAGE:$TAG"'
+        sh 'kubectl -n boutique rollout status deployment/$SVC --timeout=300s'
+      }
+    }
+
+    stage('Deploy with Argo CD (GitOps)') {
+      when { expression { params.DEPLOY_MODE == 'argocd' } }
+      steps {
+        withCredentials([usernamePassword(credentialsId: 'git-pat', usernameVariable: 'GIT_USER', passwordVariable: 'GIT_TOKEN')]) {
+          sh "git config user.name 'jenkins' && git config user.email 'jenkins@boutique.demo'"
+          sh "git fetch https://\$GIT_USER:\$GIT_TOKEN@${GIT_REPO} ${GIT_BRANCH} && git checkout -B ${GIT_BRANCH} FETCH_HEAD"
+          sh 'cd devops/k8s && kustomize edit set image "$SVC=$IMAGE:$TAG"'
+          sh "git add devops/k8s/kustomization.yaml && git commit -m 'deploy ${env.SVC} ${env.TAG} [skip ci]' && git push https://\$GIT_USER:\$GIT_TOKEN@${GIT_REPO} ${GIT_BRANCH}"
+          echo 'Pushed new image tag to Git. Argo CD will sync it to EKS within about 3 minutes (or click Refresh in Argo CD).'
+        }
+      }
+    }
+  }
+
+  post {
+    always {
+      archiveArtifacts artifacts: 'trivy-*.txt, **/dependency-check-report.html', allowEmptyArchive: true
+      sh 'docker rmi "$IMAGE:$TAG" "$IMAGE:latest" || true'
+    }
+  }
+}

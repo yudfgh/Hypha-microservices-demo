@@ -1,0 +1,13 @@
+# Caps for the whole namespace. Only requests are capped: Istio sidecars carry high default limits.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: boutique-quota
+spec:
+  hard:
+    pods: "50"
+    requests.cpu: "10"
+    requests.memory: 16Gi
+    persistentvolumeclaims: "5"
+    requests.storage: 20Gi
+    services: "25"

@@ -1,0 +1,43 @@
+# Two user-facing microservices, each on its own internet-facing ALB (no host rule),
+# so each opens directly on its ALB DNS name without any hosts-file entry.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: shop
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing      # public ALB
+    alb.ingress.kubernetes.io/target-type: ip              # ALB sends traffic straight to pod IPs
+    alb.ingress.kubernetes.io/group.name: boutique-shop    # own ALB for the shop
+spec:
+  ingressClassName: alb
+  rules:
+  - http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: frontend
+            port:
+              number: 80
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: loadtest
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing          # public ALB
+    alb.ingress.kubernetes.io/target-type: ip                  # ALB sends traffic straight to pod IPs
+    alb.ingress.kubernetes.io/group.name: boutique-loadtest    # own ALB for Locust
+spec:
+  ingressClassName: alb
+  rules:
+  - http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: loadgenerator
+            port:
+              number: 8089

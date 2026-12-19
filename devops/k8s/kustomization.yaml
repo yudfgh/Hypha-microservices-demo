@@ -1,0 +1,59 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: boutique
+resources:
+- ../../kubernetes-manifests
+- namespace.yaml
+- storageclass.yaml
+- redis-pvc.yaml
+- frontend-configmap.yaml
+- resourcequota.yaml
+- limitrange.yaml
+- hpa.yaml
+- pdb.yaml
+- loadgenerator-ui.yaml
+- ingress.yaml
+patches:
+- path: delete-frontend-external.yaml
+- path: frontend-healthcheck.yaml
+- path: productcatalog-version-label.yaml
+- path: frontend-config-patch.yaml
+- path: redis-patch.yaml
+- path: cartservice-redis-auth.yaml
+  target:
+    kind: Deployment
+    name: cartservice
+images:
+- name: adservice
+  newName: 651706773556.dkr.ecr.ap-south-1.amazonaws.com/boutique/adservice
+  newTag: latest
+- name: cartservice
+  newName: 651706773556.dkr.ecr.ap-south-1.amazonaws.com/boutique/cartservice
+  newTag: latest
+- name: checkoutservice
+  newName: 651706773556.dkr.ecr.ap-south-1.amazonaws.com/boutique/checkoutservice
+  newTag: latest
+- name: currencyservice
+  newName: 651706773556.dkr.ecr.ap-south-1.amazonaws.com/boutique/currencyservice
+  newTag: latest
+- name: emailservice
+  newName: 651706773556.dkr.ecr.ap-south-1.amazonaws.com/boutique/emailservice
+  newTag: latest
+- name: frontend
+  newName: 651706773556.dkr.ecr.ap-south-1.amazonaws.com/boutique/frontend
+  newTag: latest
+- name: loadgenerator
+  newName: 651706773556.dkr.ecr.ap-south-1.amazonaws.com/boutique/loadgenerator
+  newTag: latest
+- name: paymentservice
+  newName: 651706773556.dkr.ecr.ap-south-1.amazonaws.com/boutique/paymentservice
+  newTag: latest
+- name: productcatalogservice
+  newName: 651706773556.dkr.ecr.ap-south-1.amazonaws.com/boutique/productcatalogservice
+  newTag: latest
+- name: recommendationservice
+  newName: 651706773556.dkr.ecr.ap-south-1.amazonaws.com/boutique/recommendationservice
+  newTag: latest
+- name: shippingservice
+  newName: 651706773556.dkr.ecr.ap-south-1.amazonaws.com/boutique/shippingservice
+  newTag: latest
